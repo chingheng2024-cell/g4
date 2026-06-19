@@ -1,0 +1,1008 @@
+import React, { useState, useMemo } from 'react';
+import { 
+  Calendar as CalendarIcon, 
+  Trash2, 
+  Check, 
+  Settings, 
+  User, 
+  ChevronLeft, 
+  ChevronRight, 
+  CheckCircle2, 
+  List, 
+  Mail, 
+  Tag, 
+  MessageCircle, 
+  FileText, 
+  ArrowRight, 
+  ArrowLeft, 
+  Ticket, 
+  Plus, 
+  DollarSign, 
+  Percent, 
+  AlertCircle 
+} from 'lucide-react';
+
+// --- 輔助函數：格式化日期為 YYYY-MM-DD ---
+const formatDate = (date) => {
+  const d = new Date(date);
+  let month = '' + (d.getMonth() + 1);
+  let day = '' + d.getDate();
+  const year = d.getFullYear();
+  if (month.length < 2) month = '0' + month;
+  if (day.length < 2) day = '0' + day;
+  return [year, month, day].join('-');
+};
+
+export default function App() {
+  const [view, setView] = useState('user'); // 'user'（前台） 或 'admin'（後台）
+  const todayStr = formatDate(new Date());
+  const tomorrowStr = formatDate(new Date(Date.now() + 86400000));
+  const dayAfterTomorrowStr = formatDate(new Date(Date.now() + 172800000));
+  const testDay4 = formatDate(new Date(Date.now() + 259200000));
+  const testDay5 = formatDate(new Date(Date.now() + 345600000));
+  
+  // --- 後台活動場次狀態（包含收費與優惠規則） ---
+  const [events, setEvents] = useState([
+    {
+      id: '1',
+      name: '2026 春季原創市集',
+      singlePrice: 450,
+      discountThreshold: 3,
+      discountPrice: 400
+    },
+    {
+      id: '2',
+      name: '週末主題快閃店',
+      singlePrice: 600,
+      discountThreshold: 2,
+      discountPrice: 500
+    },
+    {
+      id: '3',
+      name: '線上品牌聯名展活動',
+      singlePrice: 300,
+      discountThreshold: 4,
+      discountPrice: 240
+    }
+  ]);
+
+  // --- 分場次日期管理狀態 (Key 為活動的 id) ---
+  const [eventOpenDates, setEventOpenDates] = useState({
+    '1': [todayStr, tomorrowStr, dayAfterTomorrowStr], // 春季原創市集開放這三天
+    '2': [dayAfterTomorrowStr, testDay4],              // 快閃店開放這兩天
+    '3': [todayStr, tomorrowStr, dayAfterTomorrowStr, testDay4, testDay5] // 線上展開放五天
+  });
+
+  // 後台新增活動表單狀態
+  const [newEvent, setNewEvent] = useState({
+    name: '',
+    singlePrice: '',
+    discountThreshold: '',
+    discountPrice: ''
+  });
+
+  // --- 後台系統分頁與目前設定之活動場次 ID ---
+  const [adminTab, setAdminTab] = useState('settings'); // 'settings' 或 'bookings'
+  const [adminSelectedEventId, setAdminSelectedEventId] = useState('1'); 
+  
+  // 模擬資料庫：儲存已送出的預約訂單
+  const [bookings, setBookings] = useState([]);
+
+  // --- 前台用戶預約步驟狀態 ---
+  const [userStep, setUserStep] = useState(1); // 1:選活動, 2:選日期, 3:填資料
+  const [userSelectedEvent, setUserSelectedEvent] = useState('');
+  const [userSelectedDates, setUserSelectedDates] = useState([]);
+  const [formData, setFormData] = useState({
+    email: '',
+    brandName: '',
+    lineId: '',
+    intro: ''
+  });
+  const [bookingSuccess, setBookingSuccess] = useState(false);
+
+  // --- 日曆月份控制與生成邏輯 ---
+  const [currentMonthDate, setCurrentMonthDate] = useState(new Date());
+  const daysInMonth = useMemo(() => {
+    const year = currentMonthDate.getFullYear();
+    const month = currentMonthDate.getMonth();
+    const date = new Date(year, month, 1);
+    const days = [];
+    while (date.getMonth() === month) {
+      days.push(new Date(date));
+      date.setDate(date.getDate() + 1);
+    }
+    return days;
+  }, [currentMonthDate]);
+  const firstDayOfMonth = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth(), 1).getDay();
+
+  // --- 前台：找出使用者選取的活動物件 ---
+  const selectedEventObj = useMemo(() => {
+    return events.find(e => e.name === userSelectedEvent);
+  }, [events, userSelectedEvent]);
+
+  // --- 前台：獲取當前所選場次對應的開放日期 ---
+  const currentUserOpenDates = useMemo(() => {
+    if (!selectedEventObj) return [];
+    return eventOpenDates[selectedEventObj.id] || [];
+  }, [selectedEventObj, eventOpenDates]);
+
+  // --- 前台：金額即時試算邏輯 ---
+  const priceCalculation = useMemo(() => {
+    if (!selectedEventObj) return { unitPrice: 0, total: 0, isDiscounted: false, nextThresholdDiff: 0 };
+    
+    const daysCount = userSelectedDates.length;
+    const { singlePrice, discountThreshold, discountPrice } = selectedEventObj;
+    
+    let unitPrice = singlePrice;
+    let isDiscounted = false;
+    let nextThresholdDiff = 0;
+    
+    if (discountThreshold && daysCount >= discountThreshold) {
+      unitPrice = discountPrice;
+      isDiscounted = true;
+    } else if (discountThreshold) {
+      nextThresholdDiff = discountThreshold - daysCount;
+    }
+    
+    return {
+      daysCount,
+      unitPrice,
+      total: unitPrice * daysCount,
+      isDiscounted,
+      nextThresholdDiff,
+      singlePrice,
+      discountThreshold,
+      discountPrice
+    };
+  }, [selectedEventObj, userSelectedDates]);
+
+  // --- 處理函數：後台點擊日期切換開放/關閉 ---
+  const toggleOpenDate = (dateStr) => {
+    if (!adminSelectedEventId) return;
+    setEventOpenDates(prev => {
+      const currentDates = prev[adminSelectedEventId] || [];
+      const updatedDates = currentDates.includes(dateStr)
+        ? currentDates.filter(d => d !== dateStr)
+        : [...currentDates, dateStr];
+      return {
+        ...prev,
+        [adminSelectedEventId]: updatedDates
+      };
+    });
+  };
+
+  // --- 處理函數：前台用戶點擊複選日期 ---
+  const toggleUserDate = (dateStr) => {
+    setUserSelectedDates(prev => {
+      const isSelected = prev.includes(dateStr);
+      let newDates = isSelected ? prev.filter(d => d !== dateStr) : [...prev, dateStr];
+      newDates.sort();
+      return newDates;
+    });
+  };
+
+  // --- 處理函數：後台新增活動與設定計費規則 ---
+  const handleAddEvent = (e) => {
+    e.preventDefault();
+    if (!newEvent.name.trim() || !newEvent.singlePrice) return;
+    
+    const singlePriceNum = parseFloat(newEvent.singlePrice);
+    const thresholdNum = newEvent.discountThreshold ? parseInt(newEvent.discountThreshold) : 0;
+    const discountPriceNum = newEvent.discountPrice ? parseFloat(newEvent.discountPrice) : singlePriceNum;
+    const newId = Date.now().toString();
+
+    const eventObj = {
+      id: newId,
+      name: newEvent.name.trim(),
+      singlePrice: singlePriceNum,
+      discountThreshold: thresholdNum,
+      discountPrice: discountPriceNum
+    };
+
+    setEvents([...events, eventObj]);
+    setEventOpenDates(prev => ({ ...prev, [newId]: [] })); // 初始化空日期
+    setAdminSelectedEventId(newId); // 自動切換至新活動進行日期設定
+    
+    setNewEvent({ name: '', singlePrice: '', discountThreshold: '', discountPrice: '' });
+  };
+
+  // --- 處理函數：後台刪除活動 ---
+  const handleDeleteEvent = (id) => {
+    setEvents(events.filter(e => e.id !== id));
+    setEventOpenDates(prev => {
+      const copy = { ...prev };
+      delete copy[id];
+      return copy;
+    });
+
+    if (adminSelectedEventId === id) {
+      const remaining = events.filter(e => e.id !== id);
+      setAdminSelectedEventId(remaining.length > 0 ? remaining[0].id : '');
+    }
+
+    if (selectedEventObj && selectedEventObj.id === id) {
+      setUserSelectedEvent('');
+    }
+  };
+
+  // --- 提交預約資訊 ---
+  const submitBooking = () => {
+    const newBooking = {
+      id: Date.now().toString(),
+      createdAt: formatDate(new Date()),
+      eventName: userSelectedEvent,
+      userInfo: { ...formData },
+      dates: [...userSelectedDates],
+      pricing: { ...priceCalculation }
+    };
+    setBookings(prev => [newBooking, ...prev]);
+    setBookingSuccess(true);
+    
+    setTimeout(() => {
+      setBookingSuccess(false);
+      setUserStep(1);
+      setUserSelectedEvent('');
+      setUserSelectedDates([]);
+      setFormData({ email: '', brandName: '', lineId: '', intro: '' });
+    }, 3000);
+  };
+
+  // --- 渲染共用日曆 UI 元件 ---
+  const renderCalendar = (mode) => {
+    const isUserMode = mode === 'user';
+    const daysOfWeek = ['日', '一', '二', '三', '四', '五', '六'];
+    
+    return (
+      <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
+        <div className="flex justify-between items-center mb-6">
+          <button onClick={() => setCurrentMonthDate(new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() - 1, 1))} className="p-2 hover:bg-gray-100 rounded-full text-gray-600 transition">
+            <ChevronLeft size={20} />
+          </button>
+          <div className="font-bold text-lg text-gray-800">
+            {currentMonthDate.getFullYear()}年 {currentMonthDate.getMonth() + 1}月
+          </div>
+          <button onClick={() => setCurrentMonthDate(new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() + 1, 1))} className="p-2 hover:bg-gray-100 rounded-full text-gray-600 transition">
+            <ChevronRight size={20} />
+          </button>
+        </div>
+        
+        <div className="grid grid-cols-7 gap-2 text-center text-sm font-semibold text-gray-400 mb-4">
+          {daysOfWeek.map(day => <div key={day}>{day}</div>)}
+        </div>
+        
+        <div className="grid grid-cols-7 gap-2">
+          {Array.from({ length: firstDayOfMonth }).map((_, i) => (
+            <div key={`empty-${i}`} className="p-3"></div>
+          ))}
+          
+          {daysInMonth.map((date) => {
+            const dateStr = formatDate(date);
+            const isToday = dateStr === todayStr;
+            const isPast = date < new Date(new Date().setHours(0,0,0,0));
+            
+            // 判斷該日期在對應模式下是否開放
+            let isOpen = false;
+            if (isUserMode) {
+              isOpen = currentUserOpenDates.includes(dateStr);
+            } else {
+              isOpen = (eventOpenDates[adminSelectedEventId] || []).includes(dateStr);
+            }
+
+            const isSelectedUser = userSelectedDates.includes(dateStr);
+
+            let btnClasses = "relative p-3 flex items-center justify-center rounded-xl text-sm transition-all duration-200 border-2 ";
+            
+            if (isUserMode) {
+              if (isPast || !isOpen) {
+                btnClasses += "border-transparent text-gray-300 cursor-not-allowed bg-gray-50/50 ";
+              } else if (isSelectedUser) {
+                btnClasses += "border-blue-500 bg-blue-500 text-white font-bold shadow-md transform scale-105 ";
+              } else {
+                btnClasses += "border-transparent hover:border-blue-200 hover:bg-blue-50 text-gray-700 font-medium ";
+                if (isToday) btnClasses += "bg-gray-100 ";
+              }
+            } else {
+              // 後台 (Admin Mode)
+              if (isPast) {
+                btnClasses += "border-transparent text-gray-300 cursor-not-allowed bg-gray-50/50 ";
+              } else if (isOpen) {
+                btnClasses += "border-green-500 bg-green-50 text-green-700 font-bold ";
+              } else {
+                btnClasses += "border-gray-200 hover:border-green-200 hover:bg-gray-50 text-gray-500 ";
+              }
+            }
+
+            return (
+              <button
+                key={dateStr}
+                disabled={isPast || (isUserMode && !isOpen)}
+                onClick={() => isUserMode ? toggleUserDate(dateStr) : toggleOpenDate(dateStr)}
+                className={btnClasses}
+              >
+                <span>{date.getDate()}</span>
+                {!isUserMode && isOpen && <Check size={12} className="absolute top-1 right-1 text-green-500" />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-800 font-sans pb-12">
+      {/* --- 頂部導航列 --- */}
+      <header className="bg-white border-b border-gray-200 sticky top-0 z-20 shadow-sm">
+        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-blue-600">
+            <CalendarIcon size={26} className="stroke-[2.5]" />
+            <h1 className="font-extrabold text-xl tracking-tight">品牌預約系統</h1>
+          </div>
+          
+          <div className="flex bg-slate-100 p-1.5 rounded-xl">
+            <button
+              onClick={() => setView('user')}
+              className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                view === 'user' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              <User size={18} /> 用戶預約
+            </button>
+            <button
+              onClick={() => setView('admin')}
+              className={`flex items-center gap-2 px-4 py-1.5 rounded-lg text-sm font-bold transition-all ${
+                view === 'admin' ? 'bg-white text-purple-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              <Settings size={18} /> 後台管理
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-4 mt-8">
+        
+        {/* ================= 後台介面 (Admin) ================= */}
+        {view === 'admin' && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-3xl font-black text-gray-800 tracking-tight">管理中心</h2>
+                <p className="text-gray-500 mt-1">控制個別場次的專屬可預約日期、收費方式，並追蹤報名名單。</p>
+              </div>
+            </div>
+
+            {/* 後台分頁切換 */}
+            <div className="flex border-b border-gray-200 mb-6">
+              <button
+                onClick={() => setAdminTab('settings')}
+                className={`px-6 py-3 font-bold flex items-center gap-2 border-b-2 transition-colors ${adminTab === 'settings' ? 'border-purple-600 text-purple-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+              >
+                <Settings size={18}/> 預約與收費設定
+              </button>
+              <button
+                onClick={() => setAdminTab('bookings')}
+                className={`px-6 py-3 font-bold flex items-center gap-2 border-b-2 transition-colors ${adminTab === 'bookings' ? 'border-purple-600 text-purple-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+              >
+                <List size={18}/> 預約名單 
+                <span className="bg-purple-100 text-purple-700 py-0.5 px-2 rounded-full text-xs">{bookings.length}</span>
+              </button>
+            </div>
+
+            {adminTab === 'settings' && (
+              <div className="grid lg:grid-cols-[1.2fr_1fr] gap-8">
+                {/* 左側：活動場次與收費規則設定 */}
+                <div className="space-y-6">
+                  <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
+                    <h3 className="text-lg font-bold mb-3 flex items-center gap-2 text-purple-700">
+                      <Ticket size={20}/>
+                      新增活動與收費規則
+                    </h3>
+                    <p className="text-sm text-gray-500 mb-6">設定活動的每日基礎定價，以及選滿特定天數後的折扣優惠單價。</p>
+                    
+                    <form onSubmit={handleAddEvent} className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">活動場次名稱</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="例如: 2026 夏日文創市集"
+                          value={newEvent.name}
+                          onChange={(e) => setNewEvent({...newEvent, name: e.target.value})}
+                          className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1">
+                            <DollarSign size={14}/> 單日費用 (元)
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            min="0"
+                            placeholder="450"
+                            value={newEvent.singlePrice}
+                            onChange={(e) => setNewEvent({...newEvent, singlePrice: e.target.value})}
+                            className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1">
+                            <Percent size={14}/> 優惠門檻 (天數)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            placeholder="3"
+                            value={newEvent.discountThreshold}
+                            onChange={(e) => setNewEvent({...newEvent, discountThreshold: e.target.value})}
+                            className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-1">
+                            <DollarSign size={14}/> 優惠單日價 (元)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            placeholder="400"
+                            value={newEvent.discountPrice}
+                            onChange={(e) => setNewEvent({...newEvent, discountPrice: e.target.value})}
+                            className="w-full px-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="w-full bg-purple-600 hover:bg-purple-700 text-white py-3 rounded-xl flex items-center justify-center gap-2 font-bold transition-all shadow-md"
+                      >
+                        <Plus size={18} /> 新增此活動與定價
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* 活動清單與定價規則概覽 */}
+                  <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
+                    <h4 className="font-bold text-gray-800 mb-4">目前已設定的活動規則</h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-sm border-collapse">
+                        <thead>
+                          <tr className="border-b border-gray-100 text-gray-400 font-semibold">
+                            <th className="pb-3 pl-2">活動名稱</th>
+                            <th className="pb-3">單日費用</th>
+                            <th className="pb-3 text-purple-600">多天數折扣</th>
+                            <th className="pb-3 text-center">刪除</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-50">
+                          {events.map((evt) => (
+                            <tr key={evt.id} className="hover:bg-gray-50/50 transition-colors">
+                              <td className="py-3 pl-2 font-semibold text-gray-800">{evt.name}</td>
+                              <td className="py-3 font-mono text-gray-600">${evt.singlePrice} /天</td>
+                              <td className="py-3 text-gray-600">
+                                {evt.discountThreshold && evt.discountPrice ? (
+                                  <span className="bg-purple-50 text-purple-700 text-xs px-2.5 py-1 rounded-lg font-medium border border-purple-100">
+                                    滿 {evt.discountThreshold} 天 起，${evt.discountPrice}/天
+                                  </span>
+                                ) : (
+                                  <span className="text-gray-400 text-xs">無多天數優惠</span>
+                                )}
+                              </td>
+                              <td className="py-3 text-center">
+                                <button
+                                  onClick={() => handleDeleteEvent(evt.id)}
+                                  className="text-gray-300 hover:text-red-500 p-1.5 transition-colors inline-block"
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          {events.length === 0 && (
+                            <tr>
+                              <td colSpan="4" className="py-8 text-center text-gray-400 text-sm">目前無任何活動項目，請先新增</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 右側：各場次專屬開放日期管理 */}
+                <div className="space-y-4">
+                  <div className="bg-purple-50 border border-purple-100 rounded-2xl p-5 space-y-4 shadow-sm">
+                    <h3 className="text-base font-bold flex items-center gap-2 text-purple-800">
+                      <CalendarIcon className="text-purple-600 animate-pulse" size={20}/>
+                      第一步：選擇欲管理日期的場次
+                    </h3>
+                    <div>
+                      <select
+                        value={adminSelectedEventId}
+                        onChange={(e) => setAdminSelectedEventId(e.target.value)}
+                        className="w-full px-4 py-3 text-sm font-semibold border-2 border-purple-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none bg-white text-purple-900 transition-all cursor-pointer"
+                      >
+                        {events.length === 0 ? (
+                          <option value="">-- 請先在左側新增活動 --</option>
+                        ) : (
+                          events.map(e => (
+                            <option key={e.id} value={e.id}>{e.name}</option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                  </div>
+
+                  {adminSelectedEventId ? (
+                    <div className="space-y-2">
+                      <div className="flex justify-between items-center px-1">
+                        <span className="text-sm font-bold text-gray-700">第二步：點擊下方日曆設定開放日期</span>
+                        <span className="text-xs bg-green-100 text-green-800 px-2.5 py-1 rounded-full font-bold">
+                          已開放 {(eventOpenDates[adminSelectedEventId] || []).length} 天
+                        </span>
+                      </div>
+                      {renderCalendar('admin')}
+                    </div>
+                  ) : (
+                    <div className="bg-gray-50 rounded-2xl border border-dashed border-gray-200 p-12 text-center text-gray-400 text-sm">
+                      請先新增至少一個活動，即可在此設定專屬日期
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {adminTab === 'bookings' && (
+              <div className="space-y-4">
+                {bookings.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center shadow-sm">
+                    <List size={48} className="mx-auto text-gray-300 mb-4" strokeWidth={1.5} />
+                    <h3 className="text-xl font-bold text-gray-700">目前尚無預約資料</h3>
+                    <p className="text-gray-500 mt-2">當用戶提交表單後，預約紀錄將顯示於此。</p>
+                  </div>
+                ) : (
+                  bookings.map((booking) => (
+                    <div key={booking.id} className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm hover:shadow-md transition-shadow">
+                      <div className="flex flex-col md:flex-row gap-8">
+                        {/* 品牌填寫資料 */}
+                        <div className="flex-1 space-y-4">
+                          <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
+                            <div className="w-12 h-12 bg-purple-100 text-purple-600 rounded-full flex items-center justify-center font-bold text-xl">
+                              {booking.userInfo.brandName.charAt(0) || '?'}
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-2 mb-1">
+                                <span className="bg-purple-600 text-white text-xs px-2 py-0.5 rounded flex items-center gap-1">
+                                  <Ticket size={12} /> {booking.eventName}
+                                </span>
+                              </div>
+                              <h3 className="text-xl font-bold text-gray-800">{booking.userInfo.brandName}</h3>
+                              <p className="text-sm text-gray-500">訂單編號 #{booking.id}</p>
+                            </div>
+                          </div>
+                          
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div className="flex items-start gap-2 text-sm">
+                              <Mail size={16} className="text-gray-400 mt-0.5" />
+                              <div>
+                                <span className="block text-gray-500 text-xs">電子郵件</span>
+                                <span className="font-medium text-gray-800">{booking.userInfo.email}</span>
+                              </div>
+                            </div>
+                            <div className="flex items-start gap-2 text-sm">
+                              <MessageCircle size={16} className="text-gray-400 mt-0.5" />
+                              <div>
+                                <span className="block text-gray-500 text-xs">Line ID</span>
+                                <span className="font-medium text-gray-800">{booking.userInfo.lineId}</span>
+                              </div>
+                            </div>
+                            <div className="flex items-start gap-2 text-sm sm:col-span-2">
+                              <FileText size={16} className="text-gray-400 mt-0.5" />
+                              <div className="w-full">
+                                <span className="block text-gray-500 text-xs">品牌簡介 / 連結</span>
+                                <a href={booking.userInfo.intro} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-600 hover:underline break-all">
+                                  {booking.userInfo.intro}
+                                </a>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 計費與預約日期 */}
+                        <div className="w-full md:w-80 bg-gray-50 rounded-xl p-5 border border-gray-100 flex flex-col justify-between">
+                          <div>
+                            <h4 className="font-bold text-gray-800 mb-3 flex items-center justify-between">
+                              <span className="flex items-center gap-2 text-purple-700">
+                                <CalendarIcon size={16} /> 預約與收費明細
+                              </span>
+                            </h4>
+                            <div className="text-xs text-gray-500 space-y-1 mb-4 bg-white p-2.5 rounded-lg border border-gray-100">
+                              <div className="flex justify-between">
+                                <span>單日原價:</span>
+                                <span className="font-semibold text-gray-700">${booking.pricing.singlePrice}/天</span>
+                              </div>
+                              {booking.pricing.discountThreshold > 0 && (
+                                <div className="flex justify-between">
+                                  <span>優惠門檻:</span>
+                                  <span className="text-purple-600 font-semibold">滿 {booking.pricing.discountThreshold} 天 (單日 ${booking.pricing.discountPrice})</span>
+                                </div>
+                              )}
+                              <div className="flex justify-between pt-1 border-t border-dashed border-gray-200">
+                                <span>選取天數:</span>
+                                <span className="font-semibold text-gray-700">{booking.dates.length} 天</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>計費單價:</span>
+                                <span className={`font-bold ${booking.pricing.isDiscounted ? 'text-green-600' : 'text-gray-700'}`}>
+                                  ${booking.pricing.unitPrice}/天 {booking.pricing.isDiscounted && '(優惠中!)'}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5 mb-4">
+                              {booking.dates.map(date => (
+                                <span key={date} className="bg-white border border-gray-200 text-gray-600 text-[10px] px-2 py-1 rounded shadow-sm">
+                                  {date}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="border-t border-gray-200 pt-3 flex justify-between items-baseline">
+                            <span className="text-sm font-bold text-gray-600">應收總計:</span>
+                            <span className="text-2xl font-black text-purple-700 font-mono">${booking.pricing.total}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= 前台介面 (User) ================= */}
+        {view === 'user' && (
+          <div className="max-w-3xl mx-auto">
+            {bookingSuccess ? (
+              <div className="bg-white rounded-3xl border border-gray-200 p-12 text-center shadow-lg animate-in zoom-in-95 duration-300">
+                <div className="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6 animate-bounce">
+                  <CheckCircle2 size={40} className="text-green-500" />
+                </div>
+                <h2 className="text-3xl font-black text-gray-800 mb-4">預約成功！</h2>
+                <p className="text-gray-600 mb-8">我們已收到您的品牌資訊與預約日期，將盡快與您聯繫確認。</p>
+                <button 
+                  onClick={() => setBookingSuccess(false)}
+                  className="bg-blue-600 hover:bg-blue-700 text-white px-8 py-3 rounded-xl font-bold transition-all shadow-md hover:shadow-lg"
+                >
+                  返回首頁
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* 導航進度條 */}
+                <div className="mb-8 relative font-bold">
+                  <div className="flex items-center justify-between relative z-10">
+                    {['選擇活動場次', '選擇參與日期', '填寫品牌資訊'].map((label, idx) => {
+                      const stepNumber = idx + 1;
+                      const isActive = userStep === stepNumber;
+                      const isPast = userStep > stepNumber;
+                      return (
+                        <div key={label} className="flex flex-col items-center gap-2">
+                          <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm transition-colors border-2 ${
+                            isActive ? 'bg-blue-600 border-blue-600 text-white shadow-md' :
+                            isPast ? 'bg-blue-100 border-blue-600 text-blue-600' : 'bg-white border-gray-300 text-gray-400'
+                          }`}>
+                            {isPast ? <Check size={20} /> : stepNumber}
+                          </div>
+                          <span className={`text-xs font-bold ${isActive ? 'text-blue-600' : 'text-gray-400'} text-center max-w-[80px] leading-tight`}>{label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="absolute top-5 left-10 right-10 h-0.5 bg-gray-200 -z-0"></div>
+                  <div className="absolute top-5 left-10 h-0.5 bg-blue-600 transition-all duration-300 -z-0" style={{ width: `${(userStep - 1) * 50}%` }}></div>
+                </div>
+
+                {/* Step 1: 選擇活動場次 */}
+                {userStep === 1 && (
+                  <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                    <div className="text-center mb-8">
+                      <h2 className="text-3xl font-black text-gray-800">請選擇欲報名的活動</h2>
+                      <p className="text-gray-500 mt-2">請從下方選單選擇您想參與的活動場次。</p>
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-gray-200 p-8 shadow-sm space-y-6">
+                      <div>
+                        <label className="block text-sm font-bold text-gray-700 mb-3 flex items-center gap-2">
+                          <Ticket size={18} className="text-blue-500"/> 報名活動場次
+                        </label>
+                        <select
+                          value={userSelectedEvent}
+                          onChange={(e) => {
+                            setUserSelectedEvent(e.target.value);
+                            setUserSelectedDates([]); // 切換活動時自動清空已選日期
+                          }}
+                          className="w-full px-4 py-4 text-lg font-medium border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all appearance-none bg-gray-50 bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2020%2020%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%209l3%203%203-3%22%20stroke%3D%22%236b7280%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E')] bg-[length:24px] bg-[right_16px_center] bg-no-repeat"
+                        >
+                          <option value="" disabled>-- 請點此選擇活動 --</option>
+                          {events.map(evt => (
+                            <option key={evt.id} value={evt.name}>{evt.name}</option>
+                          ))}
+                        </select>
+                        
+                        {events.length === 0 && (
+                          <p className="text-red-500 text-sm mt-2">目前尚無開放的活動，請稍後再試。</p>
+                        )}
+                      </div>
+
+                      {/* 動態顯示目前選取的活動定價與優惠訊息 */}
+                      {selectedEventObj && (
+                        <div className="bg-blue-50/50 border border-blue-100 rounded-2xl p-5 space-y-3 animate-in fade-in duration-300">
+                          <h4 className="font-bold text-blue-800 flex items-center gap-2">
+                            <DollarSign size={18}/> 收費方案說明
+                          </h4>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm text-blue-900">
+                            <div className="bg-white p-3.5 rounded-xl border border-blue-100 shadow-sm">
+                              <span className="block text-gray-500 text-xs font-semibold mb-1">單選一天費用</span>
+                              <strong className="text-lg text-blue-700">${selectedEventObj.singlePrice}</strong> 元 /天
+                            </div>
+                            
+                            {selectedEventObj.discountThreshold > 0 && (
+                              <div className="bg-white p-3.5 rounded-xl border border-blue-100 shadow-sm relative overflow-hidden">
+                                <span className="block text-purple-500 text-xs font-bold mb-1 flex items-center gap-1">
+                                  <Percent size={12}/> 多天數折扣特惠
+                                </span>
+                                <strong className="text-lg text-purple-700">${selectedEventObj.discountPrice}</strong> 元 /天
+                                <span className="block text-[11px] text-gray-400 mt-1">選滿 {selectedEventObj.discountThreshold} 天 (含) 以上即享此單日優惠價</span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex justify-end mt-8">
+                      <button 
+                        onClick={() => setUserStep(2)}
+                        disabled={!userSelectedEvent}
+                        className={`flex items-center gap-2 px-8 py-4 rounded-xl font-bold text-lg transition-all ${
+                          userSelectedEvent ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-200' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                        }`}
+                      >
+                        下一步：選擇日期 <ArrowRight size={20} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Step 2: 選擇日期 (限定該場次有開放的日期) */}
+                {userStep === 2 && (
+                  <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                    <div className="text-center mb-8">
+                      <h2 className="text-3xl font-black text-gray-800">您希望參與哪些日期？</h2>
+                      <p className="text-gray-500 mt-2">
+                        以下僅顯示 <strong className="text-blue-600">[{userSelectedEvent}]</strong> 開放報名的特定日期。
+                      </p>
+                    </div>
+                    
+                    <div className="grid lg:grid-cols-[1fr_280px] gap-6 items-start">
+                      {/* 日曆 */}
+                      <div>
+                        {renderCalendar('user')}
+                      </div>
+
+                      {/* 即時收費試算看板 */}
+                      <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm sticky top-24 space-y-4">
+                        <h3 className="font-bold text-gray-800 text-sm border-b border-gray-100 pb-2">預約與費用試算</h3>
+                        
+                        <div>
+                          <span className="text-xs text-gray-400 font-semibold block mb-1">已選天數</span>
+                          <div className="text-2xl font-black text-blue-600 font-mono">
+                            {userSelectedDates.length} <span className="text-sm font-normal text-gray-500">天</span>
+                          </div>
+                        </div>
+
+                        {/* 計費單價與折扣動態提醒 */}
+                        <div className="text-xs space-y-2">
+                          <div className="flex justify-between text-gray-500">
+                            <span>基本定價:</span>
+                            <span className="font-semibold">${priceCalculation.singlePrice}/天</span>
+                          </div>
+
+                          {priceCalculation.discountThreshold > 0 && (
+                            <>
+                              <div className="flex justify-between text-gray-500">
+                                <span>折扣門檻:</span>
+                                <span className="font-semibold text-purple-600">滿 {priceCalculation.discountThreshold} 天 ${priceCalculation.discountPrice}/天</span>
+                              </div>
+
+                              {/* 門檻提醒與狀態 */}
+                              {priceCalculation.daysCount > 0 && (
+                                <div className="mt-2 pt-2 border-t border-dashed border-gray-100">
+                                  {priceCalculation.isDiscounted ? (
+                                    <div className="bg-green-50 text-green-700 p-2.5 rounded-lg font-semibold flex items-start gap-1.5 leading-tight">
+                                      <CheckCircle2 size={14} className="mt-0.5 flex-shrink-0 text-green-600" />
+                                      <span>已享折扣！單日費用調降為 ${priceCalculation.unitPrice}/天。</span>
+                                    </div>
+                                  ) : (
+                                    <div className="bg-amber-50 text-amber-700 p-2.5 rounded-lg flex items-start gap-1.5 leading-tight">
+                                      <AlertCircle size={14} className="mt-0.5 flex-shrink-0 text-amber-600" />
+                                      <span>再多選 <strong className="font-bold underline">{priceCalculation.nextThresholdDiff} 天</strong> 即可享受單日特惠價 ${priceCalculation.discountPrice} 元！</span>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        {/* 總計費用 */}
+                        <div className="border-t border-gray-100 pt-3 flex justify-between items-baseline">
+                          <span className="text-sm font-bold text-gray-600">目前總金額:</span>
+                          <span className="text-2xl font-black text-blue-700 font-mono">${priceCalculation.total}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex justify-between mt-8 pt-4">
+                      <button 
+                        onClick={() => setUserStep(1)}
+                        className="flex items-center gap-2 px-6 py-4 rounded-xl font-bold text-gray-600 hover:bg-gray-100 transition-all"
+                      >
+                        <ArrowLeft size={20} /> 上一步
+                      </button>
+                      <button 
+                        onClick={() => setUserStep(3)}
+                        disabled={userSelectedDates.length === 0}
+                        className={`flex items-center gap-2 px-8 py-4 rounded-xl font-bold text-lg transition-all ${
+                          userSelectedDates.length > 0 ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-200' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                        }`}
+                      >
+                        下一步：填寫資料 <ArrowRight size={20} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Step 3: 填寫品牌表單 */}
+                {userStep === 3 && (
+                  <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                    <div className="text-center mb-8">
+                      <h2 className="text-3xl font-black text-gray-800">最後一步，請填寫品牌資訊</h2>
+                      <p className="text-gray-500 mt-2">為了方便後續聯繫，請留下您的品牌詳細資料。</p>
+                    </div>
+
+                    <div className="grid md:grid-cols-[1fr_260px] gap-6 items-start">
+                      {/* 表單填寫區 */}
+                      <div className="bg-white rounded-2xl border border-gray-200 p-8 shadow-sm">
+                        <div className="space-y-5">
+                          <div>
+                            <label className="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
+                              <Tag size={16} className="text-blue-500"/> 品牌名稱
+                            </label>
+                            <input 
+                              type="text" 
+                              required
+                              placeholder="請輸入您的品牌名稱"
+                              value={formData.brandName}
+                              onChange={(e) => setFormData({...formData, brandName: e.target.value})}
+                              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
+                              <Mail size={16} className="text-blue-500"/> 電子郵件
+                            </label>
+                            <input 
+                              type="email" 
+                              required
+                              placeholder="example@brand.com"
+                              value={formData.email}
+                              onChange={(e) => setFormData({...formData, email: e.target.value})}
+                              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
+                              <MessageCircle size={16} className="text-blue-500"/> Line ID
+                            </label>
+                            <input 
+                              type="text" 
+                              required
+                              placeholder="請輸入 Line ID 以方便快速聯繫"
+                              value={formData.lineId}
+                              onChange={(e) => setFormData({...formData, lineId: e.target.value})}
+                              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-sm font-bold text-gray-700 mb-2 flex items-center gap-2">
+                              <FileText size={16} className="text-blue-500"/> 品牌簡介 / 連結
+                            </label>
+                            <textarea 
+                              rows="3"
+                              required
+                              placeholder="請貼上您的 IG、FB 或官方網站連結，或是簡單介紹您的品牌。"
+                              value={formData.intro}
+                              onChange={(e) => setFormData({...formData, intro: e.target.value})}
+                              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all resize-none"
+                            ></textarea>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 預約摘要 */}
+                      <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-sm space-y-4">
+                        <h4 className="font-bold text-gray-800 text-sm border-b border-gray-100 pb-2">預約與報價摘要</h4>
+                        
+                        <div className="space-y-1">
+                          <span className="text-xs text-gray-400 block">報名活動</span>
+                          <span className="text-sm font-bold text-gray-800 block leading-tight">{userSelectedEvent}</span>
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="text-xs text-gray-400 block">預約天數</span>
+                          <span className="text-sm font-bold text-gray-800 block">{userSelectedDates.length} 天</span>
+                        </div>
+
+                        <div className="space-y-2 bg-gray-50 p-3 rounded-xl border border-gray-100 text-xs">
+                          <div className="flex justify-between">
+                            <span>計費方案:</span>
+                            <span>{priceCalculation.isDiscounted ? '多天特惠價' : '一般定價'}</span>
+                          </div>
+                          <div className="flex justify-between font-bold text-blue-600">
+                            <span>單日計費:</span>
+                            <span>${priceCalculation.unitPrice} /天</span>
+                          </div>
+                        </div>
+
+                        <div className="border-t border-gray-100 pt-3 flex justify-between items-baseline">
+                          <span className="text-xs font-bold text-gray-500">預估應付總計:</span>
+                          <span className="text-xl font-black text-blue-700 font-mono">${priceCalculation.total}</span>
+                        </div>
+
+                        <div className="text-[11px] text-gray-400 leading-tight">
+                          * 最終預約核可及付費方式將會由專人與您的 Line 聯繫告知。
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex justify-between mt-8 pt-4">
+                      <button 
+                        onClick={() => setUserStep(2)}
+                        className="flex items-center gap-2 px-6 py-4 rounded-xl font-bold text-gray-600 hover:bg-gray-100 transition-all"
+                      >
+                        <ArrowLeft size={20} /> 上一步
+                      </button>
+                      <button 
+                        onClick={submitBooking}
+                        disabled={!formData.brandName || !formData.email || !formData.lineId || !formData.intro}
+                        className={`flex items-center gap-2 px-10 py-4 rounded-xl font-bold text-lg transition-all ${
+                          formData.brandName && formData.email && formData.lineId && formData.intro
+                            ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-200' 
+                            : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                        }`}
+                      >
+                        確認並送出預約 <Check size={20} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+      </main>
+    </div>
+  );
+}
